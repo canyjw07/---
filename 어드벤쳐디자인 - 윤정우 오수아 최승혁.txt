@@ -1,0 +1,205 @@
+1번 아두이노 (푸시 버튼 2개, 능동 부저, HC-06 블루투스)
+
+#include <SoftwareSerial.h>
+
+const int BTN1_PIN = 2;
+const int BTN2_PIN = 3;
+const int BUZZER_PIN = 4;
+const int M1_OUT_PIN = 6;
+const int M2_OUT_PIN = 7;
+const int TEMP_WARN_IN_PIN = 8;
+const int LCD_WINDING_PIN = 12;
+const int LCD_CAUTION_PIN = 13;
+
+SoftwareSerial btSerial(10, 11);
+
+bool remoteMotor1 = false;
+bool remoteMotor2 = false;
+
+void setup() {
+  pinMode(BTN1_PIN, INPUT_PULLUP);
+  pinMode(BTN2_PIN, INPUT_PULLUP);
+  pinMode(BUZZER_PIN, OUTPUT);
+  pinMode(M1_OUT_PIN, OUTPUT);
+  pinMode(M2_OUT_PIN, OUTPUT);
+  pinMode(TEMP_WARN_IN_PIN, INPUT);
+  pinMode(LCD_WINDING_PIN, OUTPUT);
+  pinMode(LCD_CAUTION_PIN, OUTPUT);
+
+  Serial.begin(9600);
+  btSerial.begin(9600);
+}
+
+void loop() {
+  char cmd = 0;
+
+  if (Serial.available()) {
+    cmd = Serial.read();
+  } else if (btSerial.available()) {
+    cmd = btSerial.read();
+  }
+
+  if (cmd == '1') {
+    remoteMotor1 = !remoteMotor1;
+  } else if (cmd == '2') {
+    remoteMotor2 = !remoteMotor2;
+  } else if (cmd == '0' || cmd == 's' || cmd == 'S') {
+    remoteMotor1 = false;
+    remoteMotor2 = false;
+  }
+
+  bool runM1 = (digitalRead(BTN1_PIN) == LOW) || remoteMotor1;
+  bool runM2 = (digitalRead(BTN2_PIN) == LOW) || remoteMotor2;
+
+  digitalWrite(M1_OUT_PIN, runM1 ? HIGH : LOW);
+  digitalWrite(M2_OUT_PIN, runM2 ? HIGH : LOW);
+  digitalWrite(LCD_WINDING_PIN, (runM1 || runM2) ? HIGH : LOW);
+
+  bool isOverheat = (digitalRead(TEMP_WARN_IN_PIN) == HIGH);
+  digitalWrite(BUZZER_PIN, isOverheat ? HIGH : LOW);
+  digitalWrite(LCD_CAUTION_PIN, isOverheat ? HIGH : LOW);
+
+  delay(20);
+}
+
+2번 아두이노 (DHT11 온도 센서, 모터 드라이버, DC 모터 2개)
+
+#include <DHT.h>
+
+#define DHTPIN 2
+#define DHTTYPE DHT11
+DHT dht(DHTPIN, DHTTYPE);
+
+const float TEMP_THRESHOLD = 48.0;
+
+const int M1_IN_PIN = 3;
+const int M2_IN_PIN = 4;
+const int TEMP_WARN_OUT_PIN = 11;
+
+const int ENA = 5;
+const int IN1 = 6;
+const int IN2 = 7;
+
+const int IN3 = 8;
+const int IN4 = 9;
+const int ENB = 10;
+
+const int MOTOR_SPEED = 200;
+
+unsigned long lastTempRead = 0;
+bool isOverheat = false;
+
+void setup() {
+  pinMode(M1_IN_PIN, INPUT);
+  pinMode(M2_IN_PIN, INPUT);
+  pinMode(TEMP_WARN_OUT_PIN, OUTPUT);
+
+  pinMode(ENA, OUTPUT);
+  pinMode(IN1, OUTPUT);
+  pinMode(IN2, OUTPUT);
+  pinMode(IN3, OUTPUT);
+  pinMode(IN4, OUTPUT);
+  pinMode(ENB, OUTPUT);
+
+  dht.begin();
+}
+
+void loop() {
+  if (digitalRead(M1_IN_PIN) == HIGH) {
+    digitalWrite(IN1, HIGH);
+    digitalWrite(IN2, LOW);
+    analogWrite(ENA, MOTOR_SPEED);
+  } else {
+    digitalWrite(IN1, LOW);
+    digitalWrite(IN2, LOW);
+    analogWrite(ENA, 0);
+  }
+
+  if (digitalRead(M2_IN_PIN) == HIGH) {
+    digitalWrite(IN3, HIGH);
+    digitalWrite(IN4, LOW);
+    analogWrite(ENB, MOTOR_SPEED);
+  } else {
+    digitalWrite(IN3, LOW);
+    digitalWrite(IN4, LOW);
+    analogWrite(ENB, 0);
+  }
+
+  if (millis() - lastTempRead >= 2000) {
+    lastTempRead = millis();
+    float temp = dht.readTemperature();
+
+    if (!isnan(temp)) {
+      isOverheat = (temp >= TEMP_THRESHOLD);
+    }
+  }
+
+  digitalWrite(TEMP_WARN_OUT_PIN, isOverheat ? HIGH : LOW);
+
+  delay(20);
+}
+
+
+3번 아두이노 (16x2 LCD, 가변저항)
+
+#include <LiquidCrystal.h>
+
+LiquidCrystal lcd(12, 11, 5, 4, 3, 2);
+
+const int WINDING_IN_PIN = 8;
+const int CAUTION_IN_PIN = 9;
+
+int currentState = -1;
+unsigned long lastSyncTime = 0;
+
+void setup() {
+  pinMode(WINDING_IN_PIN, INPUT);
+  pinMode(CAUTION_IN_PIN, INPUT);
+
+  lcd.begin(16, 2);
+  lcd.clear();
+}
+
+void printStatus(int state) {
+  lcd.begin(16, 2);
+  lcd.clear();
+
+  if (state == 2) {
+    lcd.setCursor(0, 0);
+    lcd.print("!! CAUTION !!");
+    lcd.setCursor(0, 1);
+    lcd.print("OVERHEAT >= 48C");
+  } else if (state == 1) {
+    lcd.setCursor(0, 0);
+    lcd.print("STATUS:");
+    lcd.setCursor(0, 1);
+    lcd.print("WINDING...");
+  } else {
+    lcd.setCursor(0, 0);
+    lcd.print("STATUS:");
+    lcd.setCursor(0, 1);
+    lcd.print("READY");
+  }
+}
+
+void loop() {
+  bool isCaution = (digitalRead(CAUTION_IN_PIN) == HIGH);
+  bool isWinding = (digitalRead(WINDING_IN_PIN) == HIGH);
+
+  int newState = 0;
+  if (isCaution) {
+    newState = 2;
+  } else if (isWinding) {
+    newState = 1;
+  } else {
+    newState = 0;
+  }
+
+  if (newState != currentState || (millis() - lastSyncTime >= 2000)) {
+    currentState = newState;
+    lastSyncTime = millis();
+    printStatus(currentState);
+  }
+
+  delay(50);
+}
